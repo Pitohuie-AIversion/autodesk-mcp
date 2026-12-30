@@ -1,0 +1,134 @@
+{
+  "notes": {
+    "cold_start_timeout": "Autodesk Inventor 2025 takes ~30-45s on cold COM startup. Configure client tool-call timeout >= 180s (180000 ms), or call manage_session(action='connect') once at the start of your session.",
+    "allowed_roots_optional": "Set INVENTOR_MCP_ALLOWED_ROOTS to a semicolon-separated list of directories to restrict file access."
+  },
+  "claude_desktop": {
+    "mcpServers": {
+      "inventor-2025": {
+        "command": "D:\\Program Files\\Anaconda\\python.exe",
+        "args": [
+          "-m",
+          "inventor_mcp",
+          "--transport",
+          "stdio",
+          "--mode",
+          "attach_or_launch"
+        ],
+        "env": {
+          "PYTHONUTF8": "1",
+          "PYTHONIOENCODING": "utf-8",
+          "PYTHONPATH": "d:\\📁 01_Workspaces (代码与工程区)\\Autodesk-MCP\\Inventor-MCP\\src",
+          "INVENTOR_MCP_MODE": "attach_or_launch"
+        }
+      }
+    }
+  },
+  "cursor": {
+    "mcpServers": {
+      "inventor-2025": {
+        "command": "D:\\Program Files\\Anaconda\\python.exe",
+        "args": [
+          "-m",
+          "inventor_mcp",
+          "--transport",
+          "stdio"
+        ],
+        "cwd": "d:\\📁 01_Workspaces (代码与工程区)\\Autodesk-MCP\\Inventor-MCP",
+        "env": {
+          "PYTHONUTF8": "1",
+          "PYTHONIOENCODING": "utf-8",
+          "INVENTOR_MCP_MODE": "attach_or_launch"
+        }
+      }
+    }
+  },
+  "vscode": {
+    "servers": {
+      "inventor-2025": {
+        "type": "stdio",
+        "command": "D:\\Program Files\\Anaconda\\python.exe",
+        "args": [
+          "-m",
+          "inventor_mcp",
+          "--transport",
+          "stdio"
+        ],
+        "cwd": "d:\\📁 01_Workspaces (代码与工程区)\\Autodesk-MCP\\Inventor-MCP",
+        "env": {
+          "PYTHONUTF8": "1",
+          "PYTHONIOENCODING": "utf-8",
+          "INVENTOR_MCP_MODE": "attach_or_launch"
+        }
+      }
+    }
+  },
+  "antigravity_generic_stdio": {
+    "mcpServers": {
+      "inventor-2025": {
+        "command": "D:\\Program Files\\Anaconda\\python.exe",
+        "args": [
+          "-m",
+          "inventor_mcp",
+          "--transport",
+          "stdio",
+          "--mode",
+          "attach_or_launch"
+        ],
+        "cwd": "d:\\📁 01_Workspaces (代码与工程区)\\Autodesk-MCP\\Inventor-MCP",
+        "env": {
+          "PYTHONUTF8": "1",
+          "PYTHONIOENCODING": "utf-8",
+          "INVENTOR_MCP_MODE": "attach_or_launch",
+          "INVENTOR_MCP_STARTUP_TIMEOUT_S": "90",
+          "INVENTOR_MCP_OP_TIMEOUT_S": "60",
+          "INVENTOR_MCP_HEAVY_TIMEOUT_S": "180"
+        }
+      }
+    }
+  },
+  "uv_no_project_stdio": {
+    "mcpServers": {
+      "inventor-2025": {
+        "command": "uv",
+        "args": [
+          "run",
+          "--no-project",
+          "--python",
+          "D:\\Program Files\\Anaconda\\python.exe",
+          "python",
+          "-m",
+          "inventor_mcp",
+          "--transport",
+          "stdio"
+        ],
+        "cwd": "d:\\📁 01_Workspaces (代码与工程区)\\Autodesk-MCP\\Inventor-MCP",
+        "env": {
+          "PYTHONUTF8": "1",
+          "PYTHONIOENCODING": "utf-8",
+          "INVENTOR_MCP_MODE": "attach_or_launch"
+        }
+      }
+    }
+  },
+  "powershell_launcher_stdio": {
+    "mcpServers": {
+      "inventor-2025": {
+        "command": "powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "d:\\📁 01_Workspaces (代码与工程区)\\Autodesk-MCP\\Inventor-MCP\\scripts\\start_server.ps1",
+          "--transport",
+          "stdio"
+        ],
+        "env": {
+          "PYTHONUTF8": "1",
+          "PYTHONIOENCODING": "utf-8"
+        }
+      }
+    }
+  }
+}

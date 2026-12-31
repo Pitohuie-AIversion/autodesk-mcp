@@ -659,6 +659,378 @@ class TestChallengerSchemaAndUnitRegressions:
         assert state_by_id == {t1_id: "committed", t2_id: "undone"}
 
 
+class TestContourFlangeRibRevolveRegressions:
+    """Permanent regressions for contour_flange, rib direction fallback, and revolve index resolution."""
+
+    def test_contour_flange_filters_points_and_merges_coincident_endpoints_on_retry(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from inventor_mcp.bridge.handlers import sheetmetal as sm_mod
+        from inventor_mcp.config import SHEET_METAL_SUBTYPE_GUID, DocumentTypeEnum
+
+        class _Coll:
+            def __init__(self, items: list[Any] | None = None) -> None:
+                self._items = list(items or [])
+
+            @property
+            def Count(self) -> int:  # noqa: N802
+                return len(self._items)
+
+            def Item(self, idx: int) -> Any:  # noqa: N802
+                return self._items[idx - 1]
+
+            def Add(self, obj: Any) -> None:  # noqa: N802
+                self._items.append(obj)
+
+            def __iter__(self):
+                return iter(self._items)
+
+        merged_pairs: list[tuple[int, int]] = []
+
+        class _Pt:
+            def __init__(self, x: float, y: float, tk: int) -> None:
+                self.Geometry = SimpleNamespace(X=x, Y=y)
+                self.TransientKey = tk
+
+            def Merge(self, other: _Pt) -> None:  # noqa: N802
+                merged_pairs.append((self.TransientKey, other.TransientKey))
+
+        line1 = SimpleNamespace(
+            Type=83896064,
+            Construction=False,
+            StartSketchPoint=_Pt(0.0, 0.0, 1),
+            EndSketchPoint=_Pt(4.0, 0.0, 2),
+        )
+        line2 = SimpleNamespace(
+            Type=83896064,
+            Construction=False,
+            StartSketchPoint=_Pt(4.0, 0.0, 3),
+            EndSketchPoint=_Pt(4.0, 2.5, 4),
+        )
+        constr_line = SimpleNamespace(Type=83896064, Construction=True)
+        sketch_pt = SimpleNamespace(Type=83896576, Construction=False)
+        solved_calls: list[bool] = []
+        sk = SimpleNamespace(
+            Name="ContourSk",
+            SketchEntities=_Coll([sketch_pt, constr_line, line1, line2]),
+            Solve=lambda: solved_calls.append(True),
+        )
+
+        specified_path_inputs: list[list[Any]] = []
+        add_attempts: list[int] = []
+
+        def _create_specified_path(coll: _Coll) -> Any:
+            specified_path_inputs.append(list(coll._items))
+            return SimpleNamespace(Count=coll.Count)
+
+        def _add_cf(cf_def: Any) -> Any:
+            add_attempts.append(len(add_attempts) + 1)
+            if len(add_attempts) == 1:
+                raise RuntimeError("unmerged contour endpoints")
+            return SimpleNamespace(Name="CF1")
+
+        cf_def_obj = SimpleNamespace(
+            SetDistanceExtent=lambda _d, _dir: None,
+            BendRadius=0.1,
+        )
+        features = SimpleNamespace(
+            CreateSpecifiedPath=_create_specified_path,
+            CreatePath=lambda ent: SimpleNamespace(Count=1, ent=ent),
+            ContourFlangeFeatures=SimpleNamespace(
+                CreateContourFlangeDefinition=lambda _p, _e=None: cf_def_obj,
+                Add=_add_cf,
+            ),
+        )
+        comp_def = SimpleNamespace(
+            Sketches=_Coll([sk]),
+            Features=features,
+            SheetMetalStyles=_Coll([]),
+            UnfoldMethods=_Coll([]),
+            ActiveSheetMetalStyle=None,
+            UnfoldMethod=None,
+            Thickness=None,
+            BendRadius=None,
+            HasFlatPattern=False,
+            FlatPattern=None,
+        )
+        doc = SimpleNamespace(
+            DocumentType=int(DocumentTypeEnum.kPartDocumentObject),
+            SubType=SHEET_METAL_SUBTYPE_GUID,
+            DisplayName="sm.ipt",
+            UnitsOfMeasure=SimpleNamespace(
+                LengthUnits=11269,
+                ConvertUnits=lambda v, _from_u, _to_u: float(v) * 0.1,
+                GetValueFromExpression=lambda expr, _u: float(str(expr).split()[0]) * 0.1,
+                GetStringFromValue=lambda v, _u: f"{v * 10.0} mm",
+                GetStringFromType=lambda _t: "mm",
+            ),
+            ComponentDefinition=comp_def,
+            Update2=lambda _f: True,
+        )
+        app = SimpleNamespace(
+            TransientObjects=SimpleNamespace(CreateObjectCollection=_Coll),
+            TransientGeometry=SimpleNamespace(),
+        )
+
+        def _fake_cow(ctx, *, mutator, **_kwargs):
+            del ctx
+            return mutator(app, doc), {
+                "display_name": "sm.ipt",
+                "target_path": str(tmp_path / "sm.ipt"),
+                "saved_to_disk": True,
+                "sha256": "0" * 64,
+            }
+
+        monkeypatch.setattr(sm_mod, "execute_cow_mutation", _fake_cow)
+        monkeypatch.setattr(sm_mod, "get_unhealthy_features", lambda _d: [])
+
+        ctx = WorkerContext(
+            settings=Settings(mode="isolated", allowed_roots=[tmp_path], lock_dir=tmp_path / "locks")
+        )
+        res = sm_mod.handle_manage_sheet_metal(
+            ctx,
+            {
+                "action": "contour_flange",
+                "sketch_name": "ContourSk",
+                "height_mm": 50.0,
+                "file_path": str(tmp_path / "sm.ipt"),
+                "in_place": True,
+            },
+        )
+        assert res["is_sheet_metal"] is True
+        assert len(specified_path_inputs) == 2
+        assert specified_path_inputs[0] == [line1, line2]
+        assert specified_path_inputs[1] == [line1, line2]
+        assert merged_pairs == [(2, 3)]
+        assert solved_calls == [True]
+        assert add_attempts == [1, 2]
+
+    @pytest.mark.parametrize(
+        "explicit_flag,should_retry",
+        [(None, True), (False, False)],
+    )
+    def test_rib_auto_direction_fallback_respects_explicit_flag(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        explicit_flag: bool | None,
+        should_retry: bool,
+    ) -> None:
+        from inventor_mcp.bridge.handlers import modeling as mod_mod
+        from inventor_mcp.config import DocumentTypeEnum
+
+        class _Coll:
+            def __init__(self, items: list[Any] | None = None) -> None:
+                self._items = list(items or [])
+
+            @property
+            def Count(self) -> int:  # noqa: N802
+                return len(self._items)
+
+            def Item(self, idx: int) -> Any:  # noqa: N802
+                return self._items[idx - 1]
+
+            def Add(self, obj: Any) -> None:  # noqa: N802
+                self._items.append(obj)
+
+            def __iter__(self):
+                return iter(self._items)
+
+        rib_line = SimpleNamespace(Type=83896064, Construction=False)
+        sk = SimpleNamespace(Name="RibSketch", SketchEntities=_Coll([rib_line]))
+        seen_reversed: list[bool] = []
+        deleted_zombies: list[tuple[str, bool, bool, bool]] = []
+        rib_items = _Coll([])
+
+        def _create_rib_def(_curves: Any, _is_rib: bool, dir_rev: bool, _thk: float) -> Any:
+            return SimpleNamespace(dir_rev=dir_rev, SetToNextExtent=lambda: None)
+
+        def _delete_zombie(
+            name: str,
+            retain_consumed_sketches: bool,
+            retain_dependent_features: bool,
+            retain_dependent_work_features: bool,
+        ) -> None:
+            deleted_zombies.append(
+                (name, retain_consumed_sketches, retain_dependent_features, retain_dependent_work_features)
+            )
+            rib_items._items.pop()
+
+        def _add_rib(rdef: Any) -> Any:
+            seen_reversed.append(rdef.dir_rev)
+            if not rdef.dir_rev:
+                zombie = SimpleNamespace(
+                    Name="ZombieRib",
+                    Delete=lambda rcs, rdf, rdw: _delete_zombie("ZombieRib", rcs, rdf, rdw),
+                )
+                rib_items.Add(zombie)
+                raise RuntimeError("wrong rib projection side")
+            good = SimpleNamespace(Name="CornerRib")
+            rib_items.Add(good)
+            return good
+
+        class _RibFeatures:
+            CreateDefinition = staticmethod(_create_rib_def)
+            Add = staticmethod(_add_rib)
+            Item = staticmethod(rib_items.Item)
+
+            @property
+            def Count(self) -> int:  # noqa: N802
+                return rib_items.Count
+
+        comp_def = SimpleNamespace(
+            Sketches=_Coll([sk]),
+            Sketches3D=_Coll([]),
+            SurfaceBodies=_Coll([]),
+            Features=SimpleNamespace(RibFeatures=_RibFeatures()),
+        )
+        doc = SimpleNamespace(
+            DocumentType=int(DocumentTypeEnum.kPartDocumentObject),
+            DisplayName="rib.ipt",
+            UnitsOfMeasure=SimpleNamespace(
+                LengthUnits=11269,
+                ConvertUnits=lambda v, _from_u, _to_u: float(v) * 0.1,
+                GetValueFromExpression=lambda expr, _u: float(str(expr).split()[0]) * 0.1,
+                GetStringFromType=lambda _t: "mm",
+            ),
+            ComponentDefinition=comp_def,
+            Update2=lambda _f: True,
+        )
+        app = SimpleNamespace(
+            TransientObjects=SimpleNamespace(CreateObjectCollection=_Coll),
+            TransientGeometry=SimpleNamespace(),
+        )
+
+        def _fake_cow(ctx, *, mutator, **_kwargs):
+            del ctx
+            return mutator(app, doc), {
+                "display_name": "rib.ipt",
+                "target_path": str(tmp_path / "rib.ipt"),
+                "saved_to_disk": True,
+                "sha256": "0" * 64,
+            }
+
+        monkeypatch.setattr(mod_mod, "execute_cow_mutation", _fake_cow)
+        monkeypatch.setattr(mod_mod, "get_unhealthy_features", lambda _d: [])
+        monkeypatch.setattr(mod_mod, "compute_mass_properties_dict", lambda _d: {"volume_mm3": 100.0})
+
+        ctx = WorkerContext(
+            settings=Settings(mode="isolated", allowed_roots=[tmp_path], lock_dir=tmp_path / "locks")
+        )
+        op_params: dict[str, Any] = {
+            "sketch_name": "RibSketch",
+            "thickness_mm": 4.0,
+            "is_rib": True,
+            "extent": "to_next",
+        }
+        if explicit_flag is not None:
+            op_params["direction_reversed"] = explicit_flag
+
+        if should_retry:
+            res = mod_mod.handle_create_advanced_part_feature(
+                ctx,
+                {
+                    "operation": "rib",
+                    "params": op_params,
+                    "file_path": str(tmp_path / "rib.ipt"),
+                    "in_place": True,
+                },
+            )
+            assert res["feature_name"] == "CornerRib"
+            assert seen_reversed == [False, True]
+            assert deleted_zombies == [("ZombieRib", True, False, False)]
+            assert rib_items.Count == 1
+        else:
+            with pytest.raises(RuntimeError, match="wrong rib projection side"):
+                mod_mod.handle_create_advanced_part_feature(
+                    ctx,
+                    {
+                        "operation": "rib",
+                        "params": op_params,
+                        "file_path": str(tmp_path / "rib.ipt"),
+                        "in_place": True,
+                    },
+                )
+            assert seen_reversed == [False]
+            assert deleted_zombies == []
+
+    def test_revolve_sketch_line_index_falls_back_from_point_to_sketch_lines(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from inventor_mcp.bridge.handlers import modeling as mod_mod
+        from inventor_mcp.config import DocumentTypeEnum
+
+        class _Coll:
+            def __init__(self, items: list[Any] | None = None) -> None:
+                self._items = list(items or [])
+
+            @property
+            def Count(self) -> int:  # noqa: N802
+                return len(self._items)
+
+            def Item(self, idx: int) -> Any:  # noqa: N802
+                return self._items[idx - 1]
+
+            def __iter__(self):
+                return iter(self._items)
+
+        pt_ent = SimpleNamespace(Type=83896576, Name="OriginPt")
+        axis_line = SimpleNamespace(Type=83896064, Name="AxisLine", Construction=True)
+        prof_obj = SimpleNamespace(Name="Profile1")
+        sk = SimpleNamespace(
+            Name="RevSk",
+            SketchEntities=_Coll([pt_ent, axis_line]),
+            SketchLines=_Coll([axis_line]),
+            Profiles=_Coll([prof_obj]),
+        )
+        captured_axis: list[Any] = []
+        comp_def = SimpleNamespace(
+            Sketches=_Coll([sk]),
+            Sketches3D=_Coll([]),
+            SurfaceBodies=_Coll([]),
+            Features=SimpleNamespace(
+                RevolveFeatures=SimpleNamespace(
+                    AddFull=lambda _p, ax, _op: (captured_axis.append(ax) or SimpleNamespace(Name="Rev1"))
+                )
+            ),
+        )
+        doc = SimpleNamespace(
+            DocumentType=int(DocumentTypeEnum.kPartDocumentObject),
+            DisplayName="rev.ipt",
+            UnitsOfMeasure=SimpleNamespace(LengthUnits=11269, GetStringFromType=lambda _t: "mm"),
+            ComponentDefinition=comp_def,
+            Update2=lambda _f: True,
+        )
+
+        def _fake_cow(ctx, *, mutator, **_kwargs):
+            del ctx
+            return mutator(SimpleNamespace(), doc), {
+                "display_name": "rev.ipt",
+                "target_path": str(tmp_path / "rev.ipt"),
+                "saved_to_disk": True,
+                "sha256": "0" * 64,
+            }
+
+        monkeypatch.setattr(mod_mod, "execute_cow_mutation", _fake_cow)
+        monkeypatch.setattr(mod_mod, "get_unhealthy_features", lambda _d: [])
+        monkeypatch.setattr(mod_mod, "compute_mass_properties_dict", lambda _d: {"volume_mm3": 100.0})
+
+        ctx = WorkerContext(
+            settings=Settings(mode="isolated", allowed_roots=[tmp_path], lock_dir=tmp_path / "locks")
+        )
+        res = mod_mod.handle_create_advanced_part_feature(
+            ctx,
+            {
+                "operation": "revolve",
+                "params": {"sketch_name": "RevSk", "sketch_line_index": 1, "full": True},
+                "file_path": str(tmp_path / "rev.ipt"),
+                "in_place": True,
+            },
+        )
+        assert res["feature_name"] == "Rev1"
+        assert captured_axis == [axis_line]
+
+
 # ---------------------------------------------------------------------------
 # 4. Offline RxInventor.tlb & Real Stdio Protocol Probes
 # ---------------------------------------------------------------------------

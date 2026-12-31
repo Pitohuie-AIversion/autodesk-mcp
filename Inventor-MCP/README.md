@@ -213,9 +213,9 @@ Real Inventor 2025 E2E modules:
 - `tests/e2e/test_r5_automation_e2e.py` (R5 iLogic CRUD/triggers, LIFO transactions, `.ipn` exploded view, `com_probe`, live Content Center placement)
 
 ### Current Verification Status (`v0.2.0`)
-- **Unit & Contract Suite**: **183 / 183 PASSED** (`tests/unit` + `tests/contract`).
+- **Unit & Contract Suite**: **187 / 187 PASSED** (`tests/unit` + `tests/contract`).
 - **Gate 2 Review & Adversarial Probes**: All 3 review shards `APPROVED` (`0 BLOCKER, 0 MAJOR, 0 MINOR`); empirical challenger probes **117 / 117 PASSED**.
-- **Real Inventor 2025 E2E**: R1, R3, and R5 suites passed end-to-end on Autodesk Inventor Professional 2025 (`RegistryVersion29.0`, `zh-CN`). R2 (through Section 2 `inner_wall_face`; `RibSketch` updated to `Edge` projections) and R4 (drawing suite & sheet metal through `cut`; `bend` split to `sm_bend_ipt`) are ready for final full 5/5 re-run after resetting the host Windows `WinSta0` `UserAtomTable` (logoff/reboot).
+- **Real Inventor 2025 E2E**: **5 / 5 PASSED** (`test_inventor_2025_e2e.py`, `test_r2_modeling_e2e.py`, `test_r3_assembly_e2e.py`, `test_r4_drawing_sheetmetal_e2e.py`, `test_r5_automation_e2e.py` all passing in a single run on Autodesk Inventor Professional 2025, `RegistryVersion29.0`, `zh-CN`, with `0` orphaned `Inventor.exe` processes).
 
 ---
 

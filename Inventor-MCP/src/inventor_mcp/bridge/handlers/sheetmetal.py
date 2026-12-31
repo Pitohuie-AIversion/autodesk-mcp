@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import math
 from pathlib import Path
 from typing import Any, Callable
 
@@ -40,6 +41,51 @@ from inventor_mcp.schemas import ErrorCode
 HandlerFn = Callable[[WorkerContext, dict[str, Any]], dict[str, Any]]
 
 _HEIGHT_DATUM_OUTER = 75521  # HeightDatumTypeEnum.kHeightDatumOuter
+_POINT_OBJ_TYPES: frozenset[int] = frozenset({83896576, 83924992})
+
+
+def _merge_coincident_sketch_endpoints(
+    sketch: Any, curves: list[Any], tol_cm: float = 1e-5
+) -> bool:
+    """Merge coincident distinct endpoints on sketch curves and re-solve the sketch."""
+    endpoints: list[tuple[Any, float, float, int | None]] = []
+    for curve in curves:
+        for attr in ("StartSketchPoint", "EndSketchPoint"):
+            pt = getattr(curve, attr, None)
+            if pt is None:
+                continue
+            try:
+                geom = pt.Geometry
+                x = float(geom.X)
+                y = float(geom.Y)
+            except Exception:
+                continue
+            tkey_raw = getattr(pt, "TransientKey", None)
+            tkey = int(tkey_raw) if isinstance(tkey_raw, int) and not isinstance(tkey_raw, bool) else None
+            endpoints.append((pt, x, y, tkey))
+
+    absorbed: set[int] = set()
+    merged_any = False
+    for i in range(len(endpoints)):
+        if i in absorbed:
+            continue
+        pt_i, xi, yi, tk_i = endpoints[i]
+        for j in range(i + 1, len(endpoints)):
+            if j in absorbed:
+                continue
+            pt_j, xj, yj, tk_j = endpoints[j]
+            if tk_i is not None and tk_j is not None and tk_i == tk_j:
+                continue
+            if math.hypot(xi - xj, yi - yj) <= tol_cm:
+                with contextlib.suppress(Exception):
+                    pt_i.Merge(pt_j)
+                    absorbed.add(j)
+                    merged_any = True
+
+    if merged_any:
+        with contextlib.suppress(Exception):
+            sketch.Solve()
+    return merged_any
 
 _DIRECTION_MAP: dict[str, int] = {
     "positive": int(PartFeatureExtentDirectionEnum.kPositiveExtentDirection),
@@ -457,38 +503,80 @@ def handle_manage_sheet_metal(ctx: WorkerContext, params: dict[str, Any]) -> dic
 
             elif action == "contour_flange":
                 sk = _resolve_sketch(comp_def, params.get("sketch_name"))
+                curve_list: list[Any] = []
                 curves_coll = app.TransientObjects.CreateObjectCollection()
                 for ent in iter_com_collection(sk.SketchEntities):
-                    if not bool(getattr(ent, "Construction", False)):
-                        curves_coll.Add(ent)
+                    if bool(getattr(ent, "Construction", False)):
+                        continue
+                    if int(getattr(ent, "Type", 0)) in _POINT_OBJ_TYPES:
+                        continue
+                    curve_list.append(ent)
+                    curves_coll.Add(ent)
                 if int(curves_coll.Count) == 0:
                     raise InventorHandlerError(
                         ErrorCode.NODE_NOT_FOUND,
                         f"Sketch '{sk.Name}' has no non-construction geometry for contour_flange.",
                     )
-                try:
-                    path = comp_def.Features.CreateSpecifiedPath(curves_coll)
-                except Exception:
-                    path = comp_def.Features.CreatePath(curves_coll.Item(1))
 
-                if params.get("edges"):
-                    edge_coll = _collect_edges(app, doc, params.get("edges"))
-                    cf_def = comp_def.Features.ContourFlangeFeatures.CreateContourFlangeDefinition(
-                        path, edge_coll
-                    )
-                else:
-                    cf_def = comp_def.Features.ContourFlangeFeatures.CreateContourFlangeDefinition(path)
-                    height_val = params.get("height_mm")
-                    if height_val is not None:
-                        dist_cm = parse_length_cm(
-                            uom, height_val, doc_units, positive=True, name="height_mm"
+                def _build_cf_path() -> Any:
+                    if int(curves_coll.Count) == 1:
+                        return comp_def.Features.CreatePath(curves_coll.Item(1))
+                    try:
+                        return comp_def.Features.CreateSpecifiedPath(curves_coll)
+                    except Exception:
+                        return comp_def.Features.CreatePath(curves_coll.Item(1))
+
+                def _create_and_add_cf(path_obj: Any) -> Any:
+                    if params.get("edges"):
+                        edge_coll = _collect_edges(app, doc, params.get("edges"))
+                        cf_def = comp_def.Features.ContourFlangeFeatures.CreateContourFlangeDefinition(
+                            path_obj, edge_coll
                         )
-                        cf_def.SetDistanceExtent(dist_cm, dir_enum)
-                if params.get("bend_radius_mm") is not None:
-                    cf_def.BendRadius = parse_length_cm(
-                        uom, params["bend_radius_mm"], doc_units, positive=True, name="bend_radius_mm"
+                    else:
+                        cf_def = comp_def.Features.ContourFlangeFeatures.CreateContourFlangeDefinition(
+                            path_obj
+                        )
+                        height_val = params.get("height_mm")
+                        if height_val is not None:
+                            dist_cm = parse_length_cm(
+                                uom, height_val, doc_units, positive=True, name="height_mm"
+                            )
+                            cf_def.SetDistanceExtent(dist_cm, dir_enum)
+                    if params.get("bend_radius_mm") is not None:
+                        cf_def.BendRadius = parse_length_cm(
+                            uom, params["bend_radius_mm"], doc_units, positive=True, name="bend_radius_mm"
+                        )
+                    return comp_def.Features.ContourFlangeFeatures.Add(cf_def)
+
+                existing_cf_count = 0
+                with contextlib.suppress(Exception):
+                    existing_cf_count = int(
+                        getattr(comp_def.Features.ContourFlangeFeatures, "Count", 0)
                     )
-                comp_def.Features.ContourFlangeFeatures.Add(cf_def)
+                try:
+                    _create_and_add_cf(_build_cf_path())
+                except Exception:
+                    if len(curve_list) >= 2 and _merge_coincident_sketch_endpoints(sk, curve_list):
+                        prev_count = -1
+                        while True:
+                            cur_count = 0
+                            with contextlib.suppress(Exception):
+                                cur_count = int(
+                                    getattr(comp_def.Features.ContourFlangeFeatures, "Count", 0)
+                                )
+                            if cur_count <= existing_cf_count or cur_count == prev_count:
+                                break
+                            prev_count = cur_count
+                            with contextlib.suppress(Exception):
+                                comp_def.Features.ContourFlangeFeatures.Item(cur_count).Delete(
+                                    True, False, False
+                                )
+                        curves_coll = app.TransientObjects.CreateObjectCollection()
+                        for ent in curve_list:
+                            curves_coll.Add(ent)
+                        _create_and_add_cf(_build_cf_path())
+                    else:
+                        raise
 
             elif action == "bend":
                 bend_line_sketch = params.get("bend_line_sketch")

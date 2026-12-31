@@ -629,7 +629,7 @@ async def _run_r2_modeling_e2e(work_dir: Path, pre_pids: set[int]) -> None:
                     "target": "edges",
                     "geometry_type": "line",
                     "near_point_mm": [34.0, 0.0, 8.0],
-                    "max_distance_mm": 10.0,
+                    "max_distance_mm": 2.0,
                     "min_length_mm": 40.0,
                     "file_path": str(part_b),
                 },
@@ -644,7 +644,7 @@ async def _run_r2_modeling_e2e(work_dir: Path, pre_pids: set[int]) -> None:
                     "target": "edges",
                     "geometry_type": "line",
                     "near_point_mm": [8.0, 0.0, 23.0],
-                    "max_distance_mm": 10.0,
+                    "max_distance_mm": 2.0,
                     "min_length_mm": 20.0,
                     "file_path": str(part_b),
                 },
@@ -863,7 +863,9 @@ async def _run_r2_modeling_e2e(work_dir: Path, pre_pids: set[int]) -> None:
                 },
             )
         )
-        axis_line_idx = rev_geom["created_entity_indices"][0][0]
+        axis_line_idx = next(
+            e["index"] for e in rev_geom["entities"] if e["type"] == "line" and e["construction"]
+        )
         rev_res = assert_tool_ok(
             await session.call_tool(
                 "create_advanced_part_feature",
@@ -891,6 +893,7 @@ async def _run_r2_modeling_e2e(work_dir: Path, pre_pids: set[int]) -> None:
                 {
                     "target": "faces",
                     "geometry_type": "planar",
+                    "normal": [0.0, 0.0, 1.0],
                     "min_area_mm2": 800.0,
                     "file_path": str(part_c),
                 },
@@ -940,7 +943,7 @@ async def _run_r2_modeling_e2e(work_dir: Path, pre_pids: set[int]) -> None:
                     "feature_name": "PinCircPattern",
                     "params": {
                         "features": ["BoltPin"],
-                        "axis": "Y",
+                        "axis": "Z",
                         "count": 4,
                         "angle_deg": 360.0,
                     },

@@ -1000,7 +1000,19 @@ def handle_create_advanced_part_feature(ctx: WorkerContext, params: dict[str, An
                 raise InventorHandlerError(ErrorCode.INVALID_PARAMETER, "revolve requires params.sketch_name.")
             sketch, profile = _resolve_sketch_and_profile(comp_def, sk_name, int(op_params.get("profile_index", 1)))
             if op_params.get("sketch_line_index") is not None:
-                axis_ent = sketch.SketchEntities.Item(int(op_params["sketch_line_index"]))
+                sidx = int(op_params["sketch_line_index"])
+                axis_ent = None
+                if 1 <= sidx <= int(sketch.SketchEntities.Count):
+                    cand = sketch.SketchEntities.Item(sidx)
+                    if int(getattr(cand, "Type", 0)) not in _POINT_OBJ_TYPES:
+                        axis_ent = cand
+                if axis_ent is None and 1 <= sidx <= int(sketch.SketchLines.Count):
+                    axis_ent = sketch.SketchLines.Item(sidx)
+                if axis_ent is None:
+                    raise InventorHandlerError(
+                        ErrorCode.NODE_NOT_FOUND,
+                        f"sketch_line_index {sidx} did not resolve to a sketch line in '{sk_name}'.",
+                    )
             elif op_params.get("axis") is not None:
                 axis_ent = _resolve_axis_arg(doc, comp_def, op_params["axis"], "axis")
             else:
@@ -1116,15 +1128,47 @@ def handle_create_advanced_part_feature(ctx: WorkerContext, params: dict[str, An
                 raise InventorHandlerError(ErrorCode.NODE_NOT_FOUND, f"No profile curves found in sketch '{sk_name}'.")
             thickness_cm = parse_length_cm(uom, op_params.get("thickness_mm"), doc_units, positive=True, name="thickness_mm")
             is_rib = bool(op_params.get("is_rib", True))
+            explicit_dir_rev = (
+                "direction_reversed" in op_params and op_params.get("direction_reversed") is not None
+            )
             dir_rev = bool(op_params.get("direction_reversed", False))
-            rib_def = feats.RibFeatures.CreateDefinition(curves_coll, is_rib, dir_rev, thickness_cm)
             extent_key = str(op_params.get("extent", "to_next")).strip().lower()
-            if extent_key == "finite":
-                depth_cm = parse_length_cm(uom, op_params.get("depth_mm"), doc_units, positive=True, name="depth_mm")
-                rib_def.SetFiniteExtent(depth_cm)
-            else:
-                rib_def.SetToNextExtent()
-            feat = feats.RibFeatures.Add(rib_def)
+            depth_cm = (
+                parse_length_cm(uom, op_params.get("depth_mm"), doc_units, positive=True, name="depth_mm")
+                if extent_key == "finite"
+                else None
+            )
+
+            def _build_rib_def(reversed_flag: bool) -> Any:
+                rdef = feats.RibFeatures.CreateDefinition(
+                    curves_coll, is_rib, reversed_flag, thickness_cm
+                )
+                if extent_key == "finite":
+                    rdef.SetFiniteExtent(depth_cm)
+                else:
+                    rdef.SetToNextExtent()
+                return rdef
+
+            existing_rib_count = 0
+            with contextlib.suppress(Exception):
+                existing_rib_count = int(getattr(feats.RibFeatures, "Count", 0))
+            try:
+                feat = feats.RibFeatures.Add(_build_rib_def(dir_rev))
+            except Exception:
+                if not explicit_dir_rev:
+                    prev_count = -1
+                    while True:
+                        cur_count = 0
+                        with contextlib.suppress(Exception):
+                            cur_count = int(getattr(feats.RibFeatures, "Count", 0))
+                        if cur_count <= existing_rib_count or cur_count == prev_count:
+                            break
+                        prev_count = cur_count
+                        with contextlib.suppress(Exception):
+                            feats.RibFeatures.Item(cur_count).Delete(True, False, False)
+                    feat = feats.RibFeatures.Add(_build_rib_def(not dir_rev))
+                else:
+                    raise
 
         elif operation == "draft":
             faces_spec = op_params.get("faces") or []

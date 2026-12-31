@@ -35,10 +35,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\start_server.
 ```powershell
 cd Inventor-MCP
 
-# Unit & MCP stdio contract tests (183 tests, no Inventor launch required)
+# Unit & MCP stdio contract tests (187 / 187 PASSED, no Inventor launch required)
 & "D:\Program Files\Anaconda\python.exe" -m pytest tests/unit tests/contract -v
 
-# Real Autodesk Inventor 2025 E2E suites (requires clean Windows WinSta0 session)
+# Real Autodesk Inventor 2025 E2E suites (5 / 5 PASSED across R1-R5, 0 orphaned Inventor.exe processes)
 & "D:\Program Files\Anaconda\python.exe" -m pytest tests/e2e -v -s
 ```
 
